@@ -2,10 +2,12 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { supabaseBrowser } from '@/lib/supabase/client'
+import { barcodeCandidates } from '@/lib/barcode'
 import { evaluate, nutrition, type Product } from '@/lib/health'
 import { enrichProduct } from '@/lib/product-nutrition'
 import { TONE } from './HealthBadge'
 import AddToCartButton from './AddToCartButton'
+import ScanSimulator from './ScanSimulator'
 
 export default function Scanner() {
   const video = useRef<HTMLVideoElement>(null)
@@ -13,6 +15,7 @@ export default function Scanner() {
   const [code, setCode] = useState('')
   const [found, setFound] = useState<Product | null>(null)
   const [conds, setConds] = useState<string[]>([])
+  const result = useRef<HTMLElement>(null)
 
   useEffect(() => {
     const sb = supabaseBrowser()
@@ -23,32 +26,47 @@ export default function Scanner() {
     }).catch(() => {})
   }, [])
 
+  // The one way a result is shown, whether the camera, the keyboard or the simulator found the product.
+  function show(product: Product, barcode: string | null) {
+    setFound(enrichProduct(product))
+    setMsg(barcode ? `Barcode ${barcode} matched.` : 'Product selected.')
+  }
+
   async function lookup(barcode: string) {
-    const clean = barcode.trim()
-    if (!clean) return
+    const forms = barcodeCandidates(barcode)
+    if (!forms.length) return
     const sb = supabaseBrowser()
-    const { data } = await sb.from('products').select('*').eq('barcode', clean).maybeSingle()
-    if (data) { setFound(enrichProduct(data as Product)); setMsg(`Barcode ${clean} matched.`) }
-    else { setFound(null); setMsg(`No product found for barcode ${clean}.`) }
+    const { data, error } = await sb.from('products').select('*').in('barcode', forms)
+    // A failed request is not the same as a product missing from the catalog.
+    if (error) { setFound(null); setMsg('Could not check this barcode. Check your connection and try again.'); return }
+    const match = forms.map(form => (data as Product[]).find(p => p.barcode === form)).find(Boolean)
+    if (match) show(match, forms[0])
+    else { setFound(null); setMsg(`No product found for barcode ${forms[0]}.`) }
   }
 
   useEffect(() => {
     let stream: MediaStream | undefined, stop = false
     async function start() {
-      // Chrome on Windows/Linux (and Brave) have no native BarcodeDetector, so fall back to a ZXing-based one
+      // Chrome on Windows/Linux (and Brave) have no native BarcodeDetector, and some devices expose one that
+      // cannot read product barcodes, so fall back to a ZXing-based one in both cases.
       let Detector = (window as any).BarcodeDetector
-      if (!Detector) Detector = ((await import('barcode-detector/ponyfill')) as any).BarcodeDetector
+      const supported: string[] = await Detector?.getSupportedFormats?.().catch(() => []) ?? []
+      if (!supported.includes('ean_13')) Detector = ((await import('barcode-detector/ponyfill')) as any).BarcodeDetector
       const det = new Detector({ formats: ['ean_13', 'ean_8', 'upc_a', 'qr_code'] })
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+        // The default 640x480 is often too coarse to resolve the bars of a product barcode.
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } })
       } catch { return setMsg('Camera access was denied. Allow the camera in the address bar, or enter the barcode manually.') }
       if (stop || !video.current) return stream.getTracks().forEach(t => t.stop())
       video.current.srcObject = stream
       await video.current.play()
       setMsg('Point your camera at a barcode. Hold it steady about 15-25 cm away.')
+      let failures = 0
       const tick = async () => {
         if (stop || !video.current) return
-        const r = await det.detect(video.current).catch(() => [])
+        const r = await det.detect(video.current).then((found: any[]) => { failures = 0; return found }).catch(() => { failures++; return [] })
+        // The reader itself can fail to load (e.g. offline); say so instead of scanning forever.
+        if (failures === 10) setMsg('Automatic reading is not working on this device. Enter the barcode manually.')
         if (r[0]) { await lookup(r[0].rawValue); setTimeout(tick, 2500); return }
         setTimeout(tick, 200)
       }
@@ -83,9 +101,14 @@ export default function Scanner() {
               <span className="material-symbols-outlined text-xl">keyboard</span>Look up
             </button>
           </form>
+          <ScanSimulator onPick={p => {
+            show(p, p.barcode)
+            // Scroll once the list has closed, otherwise the target position is measured too early.
+            requestAnimationFrame(() => result.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+          }} />
         </section>
 
-        <section className="lg:col-span-6">
+        <section ref={result} className="lg:col-span-6 scroll-mt-24">
           {found && v && t ? (
             <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-md flex flex-col gap-space-lg border border-surface-variant/40">
               <div className={`${t.soft} rounded-xl p-space-md flex items-center gap-space-md`}>
@@ -98,7 +121,7 @@ export default function Scanner() {
               <div className="flex items-start justify-between gap-space-md">
                 <div>
                   <h1 className="font-headline-md text-headline-md text-on-surface font-bold">{found.title}</h1>
-                  <span className="font-metric-label text-metric-label text-on-surface-variant">CODE: {found.barcode}</span>
+                  {found.barcode && <span className="font-metric-label text-metric-label text-on-surface-variant">CODE: {found.barcode}</span>}
                 </div>
                 <span className="font-metric-display text-metric-display text-primary font-bold">{Number(found.price).toFixed(2)} <span className="font-label-md text-on-surface">EGP</span></span>
               </div>
@@ -109,7 +132,7 @@ export default function Scanner() {
               </div>
               {v.reasons.length > 0 && <ul className="list-disc ps-5 font-body-md text-error">{v.reasons.map(r => <li key={r}>{r}</li>)}</ul>}
               <div className="flex flex-col sm:flex-row gap-space-sm">
-                <AddToCartButton productId={found.id} label="Add to Cart Now" className="w-full sm:flex-1" />
+                <AddToCartButton key={found.id} productId={found.id} label="Add to Cart Now" className="w-full sm:flex-1" />
                 <Link href={`/product/${found.id}`} className="h-12 px-space-lg bg-inverse-surface text-inverse-on-surface font-title-md rounded-lg flex items-center justify-center gap-space-xs">
                   <span className="material-symbols-outlined text-xl">swap_horiz</span>Alternatives
                 </Link>

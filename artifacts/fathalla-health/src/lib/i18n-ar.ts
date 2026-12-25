@@ -3,6 +3,16 @@ import catalog from '../data/catalog-additions.json'
 // English -> Arabic dictionary. Keys are the exact English text shown in the UI (trimmed).
 // To translate a new string, just add a line here. Anything missing stays in English.
 export const AR: Record<string, string> = {
+    // scan simulator
+    'Scan simulator': 'محاكي المسح',
+    'Close simulator': 'إغلاق المحاكي',
+    'Pick a product to see its result as if you had scanned it.': 'اختر منتجًا لتظهر نتيجته كأنك مسحته.',
+    'Could not load products.': 'تعذّر تحميل المنتجات.',
+    'Try again': 'حاول مرة أخرى',
+    'Loading products...': 'جارٍ تحميل المنتجات...',
+    'Search products': 'ابحث عن منتج',
+    'No matching products.': 'لا توجد منتجات مطابقة.',
+    'Product selected.': 'تم اختيار المنتج.',
     ...Object.fromEntries(catalog.products.map(p => [p.title, p.ar])),
     'Label-based screening, not a diagnosis or a guarantee of safety.': 'فحص مبني على بيانات الملصق، وليس تشخيصًا أو ضمانًا للسلامة.',
     'Nutrition is shown per catalog serving. Missing values are marked —, never assumed to be zero. Check the package and portion size.': 'القيم الغذائية لكل حصة مسجلة في الكتالوج. البيانات الناقصة تظهر — ولا تُعتبر صفرًا. راجع العبوة وحجم الحصة.',

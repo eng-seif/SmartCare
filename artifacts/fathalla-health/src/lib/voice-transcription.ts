@@ -1,7 +1,6 @@
 import { Type } from '@google/genai'
 import pLimit from 'p-limit'
 import pRetry from 'p-retry'
-import { ai } from './gemini-client'
 import { joinVoiceText, VOICE_ATTEMPTS, VOICE_OUTPUT_TOKENS } from './voice-policy'
 
 const limit = pLimit(2)
@@ -34,12 +33,15 @@ async function transcribeWithGroq(chunk: Buffer, lang: 'ar' | 'en', signal: Abor
 
 export async function transcribeChunks(chunks: Buffer[], lang: 'ar' | 'en', signal: AbortSignal): Promise<string> {
   const useGemini = Boolean(process.env.AI_INTEGRATIONS_GEMINI_BASE_URL && process.env.AI_INTEGRATIONS_GEMINI_API_KEY)
+  // gemini-client throws on import when Gemini is not configured, so load it only
+  // when it is actually used; a static import would break the Groq path too.
+  const gemini = useGemini ? (await import('./gemini-client')).ai : null
   const texts: string[] = []
   for (const chunk of chunks) {
     const text = await pRetry(() => limit(async () => {
       signal.throwIfAborted()
-      if (!useGemini) return transcribeWithGroq(chunk, lang, signal)
-      const response = await ai.models.generateContent({
+      if (!gemini) return transcribeWithGroq(chunk, lang, signal)
+      const response = await gemini.models.generateContent({
         model: 'gemini-3.8-flash',
         contents: [{ role: 'user', parts: [
           { text: `Transcribe only the audible speech in this audio. Expected language: ${lang === 'ar' ? 'Arabic, including Egyptian dialect' : 'English'}. Preserve spoken numbers and food names. Do not translate.` },

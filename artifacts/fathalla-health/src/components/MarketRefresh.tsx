@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ArrowRight, Barcode, CheckCircle2, HeartPulse, Info, Package, ShoppingCart, Sparkles } from 'lucide-react'
@@ -13,24 +13,19 @@ import CatalogReferenceNotice from './CatalogReferenceNotice'
 
 type Props = {
   lang: 'ar' | 'en'; rows: Product[]; conditions: string[]
-  initialCartMap?: Record<string, number>
   monitor: { loggedIn: boolean; [key: string]: unknown }; initialQuery?: string
 }
 
 /** Approved visual treatment, backed by the original catalog, auth and screening rules. */
-export default function MarketRefresh({ lang, rows, conditions, initialCartMap = {}, monitor, initialQuery = '' }: Props) {
+export default function MarketRefresh({ lang, rows, conditions, monitor, initialQuery = '' }: Props) {
   const ar = lang === 'ar'
   const router = useRouter()
   const [query, setQuery] = useState(initialQuery)
   const [category, setCategory] = useState('')
-  const [cartMap, setCartMap] = useState<Record<string, number>>(initialCartMap)
+  const cartWrites = useRef<Promise<unknown>>(Promise.resolve())
   const [notice, setNotice] = useState('')
   const [expandedProduct, setExpandedProduct] = useState<string | null>(null)
   const text = (en: string) => ar ? translate(en) : en
-
-  useEffect(() => {
-    setCartMap(initialCartMap)
-  }, [initialCartMap])
 
   useEffect(() => {
     if (!notice) return
@@ -49,23 +44,29 @@ export default function MarketRefresh({ lang, rows, conditions, initialCartMap =
 
   async function add(p: Product) {
     if (!monitor.loggedIn) { router.push('/register'); return }
-    const nextQty = (cartMap[p.id] ?? 0) + 1
     // Instant optimistic feedback: update badge and show snackbar immediately
-    setCartMap(prev => ({ ...prev, [p.id]: nextQty }))
     setNotice(ar ? 'تمت الإضافة إلى السلة' : 'Added to your basket')
     window.dispatchEvent(new CustomEvent('fh-cart-count', { detail: { delta: 1 } }))
 
-    try {
+    // Add to what the database holds now: a quantity remembered by this page goes
+    // stale after going Back from the basket. Writes are queued so fast taps all count.
+    const write = cartWrites.current.then(async () => {
       const sb = supabaseBrowser()
       const { data: { session } } = await sb.auth.getSession()
       if (!session?.user) { router.push('/register'); return }
+      const { data: row, error: readError } = await sb.from('cart_items').select('qty')
+        .eq('user_id', session.user.id).eq('product_id', p.id).maybeSingle()
+      if (readError) throw readError
       const { error } = await sb.from('cart_items').upsert(
-        { user_id: session.user.id, product_id: p.id, qty: nextQty },
+        { user_id: session.user.id, product_id: p.id, qty: (row?.qty ?? 0) + 1 },
         { onConflict: 'user_id,product_id' },
       )
       if (error) throw error
+    })
+    cartWrites.current = write.catch(() => {})
+    try {
+      await write
     } catch {
-      setCartMap(prev => ({ ...prev, [p.id]: Math.max(0, (prev[p.id] ?? 1) - 1) }))
       window.dispatchEvent(new CustomEvent('fh-cart-count', { detail: { delta: -1 } }))
       setNotice(ar ? 'تعذّر تحديث السلة. حاول مرة أخرى.' : 'Could not update your basket. Please try again.')
     }

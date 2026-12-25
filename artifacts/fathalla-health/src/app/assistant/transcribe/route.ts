@@ -132,8 +132,11 @@ export async function POST(request: Request) {
         400,
       );
     return json({ text: transcript });
-  } catch {
-    // Never log microphone content, health details or provider credentials.
+  } catch (error) {
+    // Never log microphone content, health details or provider credentials:
+    // only the status code or error type, which is enough to diagnose.
+    const { status, name } = (error ?? {}) as { status?: number; name?: string }
+    console.error('[transcribe] failed:', status ?? name ?? 'unknown')
     return json(
       {
         error: text(

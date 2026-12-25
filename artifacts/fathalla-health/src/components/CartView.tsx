@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { evaluate, CONDITIONS, type Product } from '@/lib/health'
 import { assessCart, intakePercent, type Limits } from '@/lib/cart-status'
 import { translate } from '@/lib/i18n-ar'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import HealthBadge from './HealthBadge'
+import CheckoutView from './CheckoutView'
 
 type CartRow = { qty: number; product: Product }
 
@@ -18,6 +20,14 @@ const COND_AR: Record<string, string> = {
   cardio: 'القلب والكوليسترول',
   lactose: 'حساسية اللاكتوز',
   celiac: 'حساسية الجلوتين',
+}
+
+// The query only runs once it is awaited or .then()-ed.
+function writeQty(productId: string, qty: number) {
+  const table = supabaseBrowser().from('cart_items')
+  return qty <= 0
+    ? table.delete().eq('product_id', productId)
+    : table.update({ qty }).eq('product_id', productId)
 }
 
 function Bar({ label, value, max, unit, limitText }: { label: string; value: number; max: number; unit: string; limitText: string }) {
@@ -56,6 +66,10 @@ export default function CartView({
   const tx = (en: string) => (ar ? translate(en) : en)
   const [items, setItems] = useState<CartRow[]>(initialItems)
   const [syncError, setSyncError] = useState('')
+  const [step, setStep] = useState<'cart' | 'review' | 'done'>('cart')
+  const [confirming, setConfirming] = useState(false)
+  const [confirmError, setConfirmError] = useState('')
+  const router = useRouter()
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const pendingQtyRef = useRef<Map<string, number>>(new Map())
 
@@ -66,12 +80,8 @@ export default function CartView({
   useEffect(() => {
     return () => {
       timersRef.current.forEach(t => clearTimeout(t))
-      pendingQtyRef.current.forEach((qty, productId) => {
-        const sb = supabaseBrowser()
-        void (qty <= 0
-          ? sb.from('cart_items').delete().eq('product_id', productId)
-          : sb.from('cart_items').update({ qty }).eq('product_id', productId))
-      })
+      // Leaving the page before the debounce fires must still save the change.
+      pendingQtyRef.current.forEach((qty, productId) => { writeQty(productId, qty).then(() => {}) })
       pendingQtyRef.current.clear()
     }
   }, [])
@@ -82,10 +92,7 @@ export default function CartView({
   }
 
   async function flushQty(productId: string, qty: number, rollback: CartRow[]) {
-    const sb = supabaseBrowser()
-    const { error } = qty <= 0
-      ? await sb.from('cart_items').delete().eq('product_id', productId)
-      : await sb.from('cart_items').update({ qty }).eq('product_id', productId)
+    const { error } = await writeQty(productId, qty)
     if (error) {
       setItems(rollback)
       emitCount(rollback)
@@ -117,6 +124,28 @@ export default function CartView({
     timersRef.current.set(productId, timer)
   }
 
+  // Prototype checkout: confirming only empties the reviewed items from the basket.
+  async function confirmOrder() {
+    setConfirming(true)
+    setConfirmError('')
+    // Include removals still waiting for the debounce, so they are not left behind.
+    const ids = [...items.map(i => i.product.id), ...pendingQtyRef.current.keys()]
+    timersRef.current.forEach(timer => clearTimeout(timer))
+    timersRef.current.clear()
+    pendingQtyRef.current.clear()
+    const { error } = await supabaseBrowser().from('cart_items').delete().in('product_id', ids)
+    setConfirming(false)
+    if (error) {
+      setConfirmError(ar ? 'تعذّر تأكيد الطلب. حاول مرة أخرى.' : 'Could not confirm your order. Please try again.')
+      return
+    }
+    setStep('done')
+    setItems([])
+    emitCount([])
+    window.scrollTo(0, 0)
+    router.refresh()
+  }
+
   const a = assessCart(items, conditions, limits)
   const { t, risky } = a
   const totalCount = items.reduce((s, i) => s + i.qty, 0)
@@ -129,6 +158,12 @@ export default function CartView({
   }
   const st = ST[a.level]
   const btn = 'w-8 h-8 rounded-lg bg-surface-container-highest hover:bg-surface-dim active:scale-95 flex items-center justify-center transition-transform select-none'
+
+  if (step !== 'cart') return (
+    <CheckoutView items={items} total={t.price} notes={a.notes} ar={ar} done={step === 'done'}
+      busy={confirming} error={confirmError} onConfirm={confirmOrder}
+      onBack={() => { setConfirmError(''); setStep('cart') }} />
+  )
 
   return (
     <div dir={ar ? 'rtl' : 'ltr'} data-no-translate className="w-full max-w-[1440px] mx-auto px-4 md:px-margin-tablet lg:px-margin-desktop py-space-lg">
@@ -264,7 +299,8 @@ export default function CartView({
                 {t.price.toFixed(2)} <span className="text-sm font-normal text-secondary">{ar ? 'ج.م' : 'EGP'}</span>
               </span>
             </div>
-            <button className="w-full h-12 bg-primary-container hover:bg-primary text-on-primary font-title-md text-title-md font-bold rounded-lg shadow-md active:scale-[0.98] flex items-center justify-center gap-space-xs" type="button">
+            <button className="w-full h-12 bg-primary-container hover:bg-primary text-on-primary font-title-md text-title-md font-bold rounded-lg shadow-md active:scale-[0.98] flex items-center justify-center gap-space-xs disabled:opacity-50" type="button"
+              disabled={!items.length} onClick={() => { setStep('review'); window.scrollTo(0, 0) }}>
               <span>{ar ? 'إتمام الطلب الصحي' : 'Proceed to Secure Health Checkout'}</span>
               <span className="material-symbols-outlined text-xl rtl:-scale-x-100">arrow_forward</span>
             </button>
