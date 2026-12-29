@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { evaluate, CONDITIONS, type Product } from '@/lib/health'
-import { assessCart, intakePercent, type Limits } from '@/lib/cart-status'
+import { assessCart, intakePercent } from '@/lib/cart-status'
+import { resolvePerson, type PersonProfile } from '@/lib/health-limits'
+import EaterPicker from './EaterPicker'
 import { translate } from '@/lib/i18n-ar'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import HealthBadge from './HealthBadge'
@@ -52,19 +54,22 @@ function Bar({ label, value, max, unit, limitText }: { label: string; value: num
 export default function CartView({
   initialItems,
   conditions,
-  limits,
+  profile,
+  initialChoice,
   userDisplayName,
   lang,
 }: {
   initialItems: CartRow[]
   conditions: string[]
-  limits: Limits
+  profile: PersonProfile
+  initialChoice?: string
   userDisplayName: string
   lang: 'ar' | 'en'
 }) {
   const ar = lang === 'ar'
   const tx = (en: string) => (ar ? translate(en) : en)
   const [items, setItems] = useState<CartRow[]>(initialItems)
+  const [choice, setChoice] = useState(initialChoice)
   const [syncError, setSyncError] = useState('')
   const [step, setStep] = useState<'cart' | 'review' | 'done'>('cart')
   const [confirming, setConfirming] = useState(false)
@@ -146,6 +151,8 @@ export default function CartView({
     router.refresh()
   }
 
+  const person = resolvePerson(choice, profile, conditions)
+  const limits = person.limits
   const a = assessCart(items, conditions, limits)
   const { t, risky } = a
   const totalCount = items.reduce((s, i) => s + i.qty, 0)
@@ -205,6 +212,7 @@ export default function CartView({
                 {ar ? 'حدود السلة المستهدفة' : 'Target Intake Safeguards'}
               </h2>
             </div>
+            <EaterPicker choice={person.choice} eater={person.eater} limits={limits} hasProfile={!!profile} onChange={setChoice} ar={ar} />
             <Bar label={ar ? 'حد السكر' : 'Sugar screening limit'} value={t.sugar} max={limits.sugar} unit="g" limitText={ar ? 'الحد' : 'limit'} />
             <Bar label={ar ? 'حد صافي الكربوهيدرات' : 'Max Net Carbs'} value={t.carbs} max={limits.carbs} unit="g" limitText={ar ? 'الحد' : 'limit'} />
             <Bar label={ar ? 'حد الصوديوم' : 'Sodium screening limit'} value={t.sodium} max={limits.sodium} unit="mg" limitText={ar ? 'الحد' : 'limit'} />
@@ -258,7 +266,7 @@ export default function CartView({
                   <div className="flex flex-col gap-0.5 min-w-0">
                     <span className="font-title-md text-title-md text-on-surface font-semibold">{tx(p.title)}</span>
                     <div className="flex items-center gap-space-xs">
-                      <HealthBadge verdict={evaluate(p, conditions).verdict} lang={lang} />
+                      <HealthBadge verdict={evaluate(p, conditions, { servings: qty, limits }).verdict} lang={lang} />
                       <span className="text-secondary font-label-sm">
                         {Number(p.price).toFixed(2)} {ar ? 'للقطعة' : 'each'}
                       </span>

@@ -3,8 +3,10 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import { barcodeCandidates } from '@/lib/barcode'
-import { evaluate, nutrition, type Product } from '@/lib/health'
+import { evaluate, known, nutrition, type Product } from '@/lib/health'
 import { enrichProduct } from '@/lib/product-nutrition'
+import { EATER_COOKIE, resolvePerson, type PersonProfile } from '@/lib/health-limits'
+import EaterPicker from './EaterPicker'
 import { TONE } from './HealthBadge'
 import AddToCartButton from './AddToCartButton'
 import ScanSimulator from './ScanSimulator'
@@ -15,20 +17,26 @@ export default function Scanner() {
   const [code, setCode] = useState('')
   const [found, setFound] = useState<Product | null>(null)
   const [conds, setConds] = useState<string[]>([])
+  const [profile, setProfile] = useState<PersonProfile>(null)
+  const [choice, setChoice] = useState('me')
+  const [servings, setServings] = useState(1)
   const result = useRef<HTMLElement>(null)
 
   useEffect(() => {
+    const saved = document.cookie.match(new RegExp(`(?:^|; )${EATER_COOKIE}=([^;]+)`))?.[1]
+    if (saved) setChoice(saved)
     const sb = supabaseBrowser()
     sb.auth.getSession().then(({ data: { session } }) => {
       if (!session?.user) return
-      sb.from('profiles').select('conditions').eq('id', session.user.id).maybeSingle()
-        .then(({ data }) => { if (data?.conditions) setConds(data.conditions) })
+      sb.from('profiles').select('conditions, age, gender, max_sugar_g, max_carbs_g, max_sodium_mg').eq('id', session.user.id).maybeSingle()
+        .then(({ data }) => { if (data) { setProfile(data); setConds(data.conditions ?? []) } })
     }).catch(() => {})
   }, [])
 
   // The one way a result is shown, whether the camera, the keyboard or the simulator found the product.
   function show(product: Product, barcode: string | null) {
     setFound(enrichProduct(product))
+    setServings(1)
     setMsg(barcode ? `Barcode ${barcode} matched.` : 'Product selected.')
   }
 
@@ -76,8 +84,12 @@ export default function Scanner() {
     return () => { stop = true; stream?.getTracks().forEach(t => t.stop()) }
   }, [])
 
-  const v = found ? evaluate(found, conds) : null
+  const person = resolvePerson(choice, profile, conds)
+  const v = found ? evaluate(found, conds, { servings, limits: person.limits }) : null
   const t = v ? TONE[v.verdict] : null
+  const amount = (value: number | null | undefined, unit: string) =>
+    nutrition(known(value) ? +(value * servings).toFixed(1) : value, unit)
+  const step = 'w-11 h-11 rounded-lg bg-surface-container-highest flex items-center justify-center disabled:opacity-40'
   return (
     <div className="w-full max-w-[1440px] mx-auto px-4 md:px-margin-tablet lg:px-margin-desktop py-space-md">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-desktop items-start">
@@ -125,8 +137,20 @@ export default function Scanner() {
                 </div>
                 <span className="font-metric-display text-metric-display text-primary font-bold">{Number(found.price).toFixed(2)} <span className="font-label-md text-on-surface">EGP</span></span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-space-sm">
-                {[['Sugar', nutrition(found.sugar_content, 'g')], ['Net Carbs', nutrition(found.net_carbs, 'g')], ['Glycemic Index', nutrition(found.glycemic_index)]].map(([k, val]) => (
+              <EaterPicker choice={person.choice} eater={person.eater} limits={person.limits} hasProfile={!!profile} onChange={setChoice} />
+              <div className="flex flex-wrap items-center justify-between gap-space-sm">
+                <div className="flex flex-col">
+                  <span className="font-title-md text-on-surface font-semibold">Servings you will eat</span>
+                  {found.serving_size && <span className="text-xs text-on-surface-variant"><span>One serving</span>: <span>{found.serving_size}</span></span>}
+                </div>
+                <div className="flex items-center gap-space-sm">
+                  <button type="button" className={step} disabled={servings <= 1} onClick={() => setServings(servings - 1)} aria-label="Fewer servings"><span className="material-symbols-outlined">remove</span></button>
+                  <span className="w-8 text-center font-metric-display text-metric-display text-on-surface font-bold" aria-live="polite">{servings}</span>
+                  <button type="button" className={step} disabled={servings >= 10} onClick={() => setServings(servings + 1)} aria-label="More servings"><span className="material-symbols-outlined">add</span></button>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-space-sm">
+                {[['Sugar', amount(found.sugar_content, 'g')], ['Net Carbs', amount(found.net_carbs, 'g')], ['Sodium', amount(found.sodium_content, 'mg')], ['Glycemic Index', nutrition(found.glycemic_index)]].map(([k, val]) => (
                   <div key={k} className="bg-surface-container-low p-space-md rounded-xl border border-surface-variant/30"><span className="font-label-sm text-on-surface-variant uppercase font-medium">{k}</span><div className="font-metric-display text-metric-display text-on-surface font-bold">{val}</div></div>
                 ))}
               </div>

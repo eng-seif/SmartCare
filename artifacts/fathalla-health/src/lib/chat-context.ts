@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ChatInput } from './chat-policy'
 import { evaluate, type Product } from './health'
 import { enrichProduct } from './product-nutrition'
+import { resolvePerson, type DailyLimits } from './health-limits'
 
 export class ChatContextError extends Error {
   constructor(public status: number, message: string) { super(message) }
@@ -12,7 +13,7 @@ export async function loadChatContext(sb: SupabaseClient | null, input: ChatInpu
   const ar = input.lang === 'ar'
   let userId: string | undefined
   let conditions: string[] = []
-  let limits: unknown = null
+  let limits: DailyLimits | null = null
   let catalogAvailable = false
   let products: Product[] = []
   let profileShared = false
@@ -27,11 +28,11 @@ export async function loadChatContext(sb: SupabaseClient | null, input: ChatInpu
     if (input.useProfile) {
       if (!user) throw new ChatContextError(401, ar ? 'سجّل الدخول لاستخدام ملفك الصحي، أو ألغِ الاختيار.' : 'Sign in to use your profile, or turn that option off.')
       const { data: profile, error } = await sb.from('profiles')
-        .select('conditions,max_sugar_g,max_carbs_g,max_sodium_mg').eq('id', user.id).maybeSingle()
+        .select('conditions,age,gender,max_sugar_g,max_carbs_g,max_sodium_mg').eq('id', user.id).maybeSingle()
       if (error) throw new Error('profile-unavailable')
       if (!profile) throw new ChatContextError(409, ar ? 'أكمل ملفك الصحي أولًا أو ألغِ الاختيار.' : 'Complete your health profile first, or turn the option off.')
       conditions = profile.conditions ?? []
-      limits = { sugar: profile.max_sugar_g, carbs: profile.max_carbs_g, sodium: profile.max_sodium_mg }
+      limits = resolvePerson('me', profile, conditions).limits
       profileShared = true
     }
     // Catalog failure must not disable text-only general guidance.
@@ -49,7 +50,7 @@ export async function loadChatContext(sb: SupabaseClient | null, input: ChatInpu
     sugar_g: p.sugar_content, carbs_g: p.net_carbs, sodium_mg: p.sodium_content,
     gi: p.glycemic_index, gl: p.glycemic_load, saturatedFat_g: p.sat_fat_g ?? null,
     lactoseFree: p.is_lactose_free, glutenFree: p.is_gluten_free,
-    screening: evaluate(p, conditions),
+    screening: evaluate(p, conditions, { limits: limits ?? undefined }),
   }))
   return { userId, context: { catalogAvailable, profileShared, conditions, limits, catalog } }
 }

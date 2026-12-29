@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { supabaseServer } from '@/lib/supabase/server'
 import ProfileForm from '@/components/ProfileForm'
+import { customLimit } from '@/lib/health-limits'
 import { isSupabaseConfigured } from '@/lib/supabase/config'
 import ConnectionNotice from '@/components/ConnectionNotice'
 
@@ -13,7 +14,7 @@ export default async function ProfilePage() {
   return (
     <ProfileForm userId={user.id} email={user.email ?? ''} initial={{
       full_name: p?.full_name ?? '', age: p?.age ?? '', gender: p?.gender ?? 'male', conditions: p?.conditions ?? [],
-      max_sugar_g: p?.max_sugar_g ?? 15, max_carbs_g: p?.max_carbs_g ?? 50, max_sodium_mg: p?.max_sodium_mg ?? 1500,
+      max_sugar_g: customLimit(p?.max_sugar_g, 'sugar') ?? '', max_carbs_g: customLimit(p?.max_carbs_g, 'carbs') ?? '', max_sodium_mg: customLimit(p?.max_sodium_mg, 'sodium') ?? '',
     }} />
   )
 }

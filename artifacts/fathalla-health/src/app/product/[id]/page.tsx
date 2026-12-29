@@ -4,6 +4,8 @@ import { cookies } from 'next/headers'
 import { supabaseServer } from '@/lib/supabase/server'
 import { evaluate, n, nutrition, type Product } from '@/lib/health'
 import { enrichProduct, hasReferenceFallback } from '@/lib/product-nutrition'
+import { EATER_COOKIE, resolvePerson } from '@/lib/health-limits'
+import EaterPicker from '@/components/EaterPicker'
 import { translate } from '@/lib/i18n-ar'
 import { TONE } from '@/components/HealthBadge'
 import AddToCartButton from '@/components/AddToCartButton'
@@ -13,16 +15,18 @@ import CatalogReferenceNotice from '@/components/CatalogReferenceNotice'
 
 export const dynamic = 'force-dynamic'
 
-export default async function ProductPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ProductPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ servings?: string }> }) {
   if (!isSupabaseConfigured()) return <ConnectionNotice />
   const { id } = await params
-  const ar = (await cookies()).get('lang')?.value === 'ar'
+  const jar = await cookies()
+  const ar = jar.get('lang')?.value === 'ar'
+  const servings = Math.min(10, Math.max(1, Math.trunc(Number((await searchParams).servings)) || 1))
   const tx = (en: string) => (ar ? translate(en) : en)
 
   const sb = await supabaseServer()
   const { data: { user } } = await sb.auth.getUser()
   const { data: profile } = user
-    ? await sb.from('profiles').select('conditions, full_name').eq('id', user.id).maybeSingle()
+    ? await sb.from('profiles').select('conditions, full_name, age, gender, max_sugar_g, max_carbs_g, max_sodium_mg').eq('id', user.id).maybeSingle()
     : { data: null }
   const c: string[] = profile?.conditions ?? []
 
@@ -31,7 +35,9 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
 
   const p = enrichProduct(rawProduct)
   const isRefNutrition = hasReferenceFallback(rawProduct)
-  const { verdict, reasons } = evaluate(p, c)
+  const person = resolvePerson(jar.get(EATER_COOKIE)?.value, profile, c)
+  const amount = { servings, limits: person.limits }
+  const { verdict, reasons } = evaluate(p, c, amount)
   const t = TONE[verdict]
 
   let alts: { p: Product; reason?: string }[] = []
@@ -49,13 +55,13 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
       const { data: others } = await sb.from('products').select('*').eq('category', p.category).neq('id', p.id)
       alts = ((others ?? []) as Product[])
         .map(enrichProduct)
-        .filter(o => evaluate(o, c).verdict === 'safe')
+        .filter(o => evaluate(o, c, amount).verdict === 'safe')
         .sort((x, y) => n(x.sugar_content) - n(y.sugar_content))
         .slice(0, 3)
         .map(x => ({ p: x }))
     } catch { /* ignore fallback query errors */ }
   }
-  alts = alts.filter(a => evaluate(a.p, c).verdict === 'safe')
+  alts = alts.filter(a => evaluate(a.p, c, amount).verdict === 'safe')
 
   const metrics = [
     [ar ? 'المؤشر الجلايسيمي' : 'Glycemic Index', nutrition(p.glycemic_index), 'GI'],
@@ -100,6 +106,22 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
                     {ar ? 'سجّل الدخول وأنشئ ملفًا صحيًا لتخصيص التقييم لحالتك.' : 'Create a health profile to personalize this verdict.'}
                   </p>
                 )}
+              </div>
+            </div>
+            <EaterPicker choice={person.choice} eater={person.eater} limits={person.limits} hasProfile={!!profile} ar={ar} />
+            <div className="flex flex-wrap items-center justify-between gap-space-sm">
+              <div className="flex flex-col">
+                <span className="font-title-md text-on-surface font-semibold">{tx('Servings you will eat')}</span>
+                {p.serving_size && <span className="text-xs text-on-surface-variant">{tx('One serving')}: {p.serving_size}</span>}
+              </div>
+              <div className="flex items-center gap-space-sm">
+                {[-1, 0, 1].map(d => d === 0
+                  ? <span key={d} className="w-8 text-center font-metric-display text-metric-display text-on-surface font-bold">{servings}</span>
+                  : <Link key={d} replace scroll={false} href={`/product/${p.id}?servings=${Math.min(10, Math.max(1, servings + d))}`}
+                      aria-label={tx(d < 0 ? 'Fewer servings' : 'More servings')}
+                      className="w-11 h-11 rounded-lg bg-surface-container-highest flex items-center justify-center">
+                      <span className="material-symbols-outlined">{d < 0 ? 'remove' : 'add'}</span>
+                    </Link>)}
               </div>
             </div>
             {reasons.length > 0 && (

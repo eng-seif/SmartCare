@@ -89,6 +89,21 @@ export const AR: Record<string, string> = {
     'Proceed to Secure Health Checkout': 'المتابعة إلى الدفع الآمن', 'Decrease quantity': 'تقليل الكمية', 'Increase quantity': 'زيادة الكمية', 'Remove item': 'حذف المنتج',
     'Sign in to Monitor': 'سجّل الدخول للمراقبة',
     // scanner
+    'Who will eat this?': 'من سيتناول المنتج؟',
+    'Me (from my profile)': 'أنا (من ملفي الصحي)',
+    'Child 4–8 years': 'طفل ٤–٨ سنوات',
+    'Child 9–13 years': 'طفل ٩–١٣ سنة',
+    'Teen 14–18 years': 'مراهق ١٤–١٨ سنة',
+    'Adult man': 'رجل بالغ',
+    'Adult woman': 'امرأة بالغة',
+    'Daily limits': 'الحدود اليومية',
+    'Servings you will eat': 'عدد الحصص التي ستأكلها',
+    'One serving': 'الحصة الواحدة',
+    'Fewer servings': 'حصص أقل',
+    'More servings': 'حصص أكثر',
+    'Automatic': 'تلقائي',
+    'Leave empty to calculate them from age, gender and conditions. Fill in only the numbers your doctor gave you.': 'اتركها فارغة لتُحسب حسب العمر والنوع والحالة الصحية. اكتب فقط الأرقام التي حددها لك الطبيب.',
+    'Saturated fat': 'الدهون المشبعة',
     'Scan a barcode to see the clinical verdict here.': 'امسح باركود لعرض التقييم هنا.', 'Profile Match': 'مطابقة الملف',
     'Point your camera at any grocery item for an instant clinical verdict.': 'وجّه الكاميرا نحو أي منتج للحصول على تقييم فوري.',
     'Point your camera at a barcode. Hold it steady about 15-25 cm away.': 'وجّه الكاميرا نحو الباركود وثبّتها على بعد 15-25 سم.',
@@ -145,8 +160,6 @@ export const AR: Record<string, string> = {
 export const PATTERNS: [RegExp, string][] = [
     [/^High glycemic load \(([\d.]+)\)$/, 'حمل سكري مرتفع ($1)'],
     [/^Moderate glycemic load \(([\d.]+)\)$/, 'حمل سكري متوسط ($1)'],
-    [/^Sugar ([\d.]+)g per serving; consider portion size\.$/, 'سكر $1 جم في الحصة؛ راجع حجم الحصة.'],
-    [/^Net carbs ([\d.]+)g per serving; consider portion size\.$/, 'صافي كربوهيدرات $1 جم في الحصة؛ راجع حجم الحصة.'],
     [/^Added "(.*)" to your smart cart$/, 'تمت إضافة "$1" إلى سلتك الذكية'],
     [/^Could not add to cart: (.*)$/, 'تعذرت الإضافة للسلة: $1'],
     [/^Barcode (\d+) matched\.$/, 'تم التعرف على الباركود $1.'],
@@ -162,6 +175,13 @@ export const PATTERNS: [RegExp, string][] = [
 ]
 
 export function translate(core: string): string {
+    const share = core.match(/^(Added sugar|Net carbs|Sodium|Saturated fat) ([\d.]+)(mg|g) is (\d+)% of the daily limit \(([\d.]+)(?:mg|g)\)\.$/)
+    if (share) {
+        const [, name, total, unit, percent, max] = share
+        const names: Record<string, string> = { 'Added sugar': 'السكر المضاف', 'Net carbs': 'صافي الكربوهيدرات', Sodium: 'الصوديوم', 'Saturated fat': 'الدهون المشبعة' }
+        const u = unit === 'mg' ? 'مجم' : 'جم'
+        return `${names[name]} ${total} ${u} يمثل ${percent}% من الحد اليومي (${max} ${u}).`
+    }
     const missing = core.match(/^Missing label data: (.+)\. Check the package before choosing\.$/)
     if (missing) {
         const labels: Record<string, string> = {

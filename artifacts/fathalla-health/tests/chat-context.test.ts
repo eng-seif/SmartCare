@@ -78,10 +78,11 @@ test('signed-in identity without opt-in never queries or includes the health pro
 test('explicit opt-in reads only the verified account and minimum profile fields', async () => {
   const f = fixture({ user: true, profile: { conditions: ['t2d'], max_sugar_g: 0, max_carbs_g: 30, max_sodium_mg: null } })
   const { context } = await loadChatContext(f.client, { ...input, useProfile: true })
-  assert.deepEqual(f.reads[0], { table: 'profiles', columns: 'conditions,max_sugar_g,max_carbs_g,max_sodium_mg', filter: ['id', 'verified-fixture-user'] })
+  assert.deepEqual(f.reads[0], { table: 'profiles', columns: 'conditions,age,gender,max_sugar_g,max_carbs_g,max_sodium_mg', filter: ['id', 'verified-fixture-user'] })
   assert.equal(context.profileShared, true)
   assert.deepEqual(context.conditions, ['t2d'])
-  assert.deepEqual(context.limits, { sugar: 0, carbs: 30, sodium: null })
+  // The doctor's own numbers are kept; the empty one is calculated.
+  assert.deepEqual(context.limits, { sugar: 0, carbs: 30, sodium: 2300, satFat: 24 })
 })
 
 test('anonymous consent, missing profile, profile errors and failed auth cannot leak context', async () => {

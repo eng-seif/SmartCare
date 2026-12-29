@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation'
 import { ArrowRight, Barcode, CheckCircle2, HeartPulse, Info, Package, ShoppingCart, Sparkles } from 'lucide-react'
 import { evaluate, nutrition, type Product } from '@/lib/health'
 import { enrichProduct } from '@/lib/product-nutrition'
+import { resolvePerson, type PersonProfile } from '@/lib/health-limits'
+import EaterPicker from './EaterPicker'
 import { translate } from '@/lib/i18n-ar'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import HealthChat from './HealthChat'
@@ -14,11 +16,14 @@ import CatalogReferenceNotice from './CatalogReferenceNotice'
 type Props = {
   lang: 'ar' | 'en'; rows: Product[]; conditions: string[]
   monitor: { loggedIn: boolean; [key: string]: unknown }; initialQuery?: string
+  profile?: PersonProfile; initialChoice?: string
 }
 
 /** Approved visual treatment, backed by the original catalog, auth and screening rules. */
-export default function MarketRefresh({ lang, rows, conditions, monitor, initialQuery = '' }: Props) {
+export default function MarketRefresh({ lang, rows, conditions, monitor, initialQuery = '', profile = null, initialChoice }: Props) {
   const ar = lang === 'ar'
+  const [choice, setChoice] = useState(initialChoice)
+  const person = resolvePerson(choice, profile, conditions)
   const router = useRouter()
   const [query, setQuery] = useState(initialQuery)
   const [category, setCategory] = useState('')
@@ -86,6 +91,7 @@ export default function MarketRefresh({ lang, rows, conditions, monitor, initial
     <div className="fh-layout">
       <aside className="fh-aside" id="assistant"><HealthChat lang={lang} profileAvailable={monitor.loggedIn} compact /></aside>
       <section className="fh-maincol" aria-label={ar ? 'المنتجات' : 'Products'}>
+        <EaterPicker choice={person.choice} eater={person.eater} limits={person.limits} hasProfile={!!profile} onChange={setChoice} ar={ar} />
         <div className="fh-filterbar">
           <label className="fh-local-search"><span className="sr-only">{ar ? 'ابحث عن منتج' : 'Search products'}</span>
             <input value={query} onChange={e => setQuery(e.target.value)} placeholder={ar ? 'ابحث عن منتج أو عنصر غذائي' : 'Search foods or ingredients'} type="search" />
@@ -99,7 +105,7 @@ export default function MarketRefresh({ lang, rows, conditions, monitor, initial
         </div>
         <div className="fh-grid" style={{ marginTop: 12 }}>
           {filtered.map(p => {
-            const result = evaluate(p, conditions)
+            const result = evaluate(p, conditions, { limits: person.limits })
             const flag = result.verdict === 'safe' ? 'good' : result.verdict === 'avoid' ? 'avoid' : 'caution'
             const fitSummary = result.verdict === 'safe'
               ? (monitor.loggedIn

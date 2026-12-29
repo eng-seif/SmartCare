@@ -3,6 +3,7 @@ import MarketClient from '@/components/MarketRefresh'
 import { type Product } from '@/lib/health'
 import { enrichProduct } from '@/lib/product-nutrition'
 import { assessCart } from '@/lib/cart-status'
+import { EATER_COOKIE, resolvePerson } from '@/lib/health-limits'
 import { isSupabaseConfigured } from '@/lib/supabase/config'
 import ConnectionNotice from '@/components/ConnectionNotice'
 import { cookies } from 'next/headers'
@@ -26,12 +27,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ q
   const sb = await supabaseServer()
   const { data: { user } } = await sb.auth.getUser()
   const [{ data: profile }, { data: rows }, { data: cart }] = await Promise.all([
-    user ? sb.from('profiles').select('conditions, max_sugar_g, max_carbs_g, max_sodium_mg').eq('id', user.id).maybeSingle() : Promise.resolve({ data: null }),
+    user ? sb.from('profiles').select('conditions, age, gender, max_sugar_g, max_carbs_g, max_sodium_mg').eq('id', user.id).maybeSingle() : Promise.resolve({ data: null }),
     sb.from('products').select('*').order('title'),
     user ? sb.from('cart_items').select('product_id, qty, product:products(*)') : Promise.resolve({ data: [] }),
   ])
   const conditions: string[] = profile?.conditions ?? []
-  const lim = { sugar: Number(profile?.max_sugar_g ?? 15), carbs: Number(profile?.max_carbs_g ?? 50), sodium: Number(profile?.max_sodium_mg ?? 1500) }
+  const choice = (await cookies()).get(EATER_COOKIE)?.value
+  const lim = resolvePerson(choice, profile, conditions).limits
   const items: { qty: number; product: Product }[] = (cart ?? []).map((r: any) => ({ qty: r.qty, product: r.product ? enrichProduct(r.product as Product) : r.product })).filter((i: any) => i.product)
   const a = assessCart(items, conditions, lim)
   const monitor = {
@@ -42,5 +44,5 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ q
       { label: 'Sodium', value: a.t.sodium, max: lim.sodium, unit: 'mg' },
     ],
   }
-  return <MarketClient lang={lang} rows={(rows ?? []) as Product[]} conditions={conditions} monitor={monitor} initialQuery={q.slice(0, 200)} />
+  return <MarketClient lang={lang} rows={(rows ?? []) as Product[]} conditions={conditions} profile={profile} initialChoice={choice} monitor={monitor} initialQuery={q.slice(0, 200)} />
 }

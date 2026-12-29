@@ -4,9 +4,12 @@ import { useRouter } from 'next/navigation'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import { CONDITIONS } from '@/lib/health'
 
-type Init = { full_name: string; age: number | string; gender: string; conditions: string[]; max_sugar_g: number; max_carbs_g: number; max_sodium_mg: number }
+type Init = { full_name: string; age: number | string; gender: string; conditions: string[]; max_sugar_g: number | string; max_carbs_g: number | string; max_sodium_mg: number | string }
 const field = 'w-full h-12 px-4 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:bg-surface-container-lowest focus:ring-2 focus:ring-primary-container transition-all'
 const card = 'bg-surface-container-lowest rounded-xl p-6 sm:p-8 shadow-sm border border-surface-variant/40 flex flex-col gap-6'
+
+// Empty means "calculate it for me".
+const optional = (v: number | string) => (v === '' ? null : Number(v))
 
 export default function ProfileForm({ userId, email, initial }: { userId: string; email: string; initial: Init }) {
   const [f, setF] = useState(initial)
@@ -19,7 +22,7 @@ export default function ProfileForm({ userId, email, initial }: { userId: string
     e.preventDefault(); setBusy(true); setMsg(null)
     const { error } = await supabaseBrowser().from('profiles').upsert({
       id: userId, full_name: f.full_name, age: Number(f.age) || null, gender: f.gender, conditions: f.conditions,
-      max_sugar_g: Number(f.max_sugar_g), max_carbs_g: Number(f.max_carbs_g), max_sodium_mg: Number(f.max_sodium_mg),
+      max_sugar_g: optional(f.max_sugar_g), max_carbs_g: optional(f.max_carbs_g), max_sodium_mg: optional(f.max_sodium_mg),
     })
     setBusy(false)
     if (error) return setMsg({ ok: false, text: error.message })
@@ -60,10 +63,11 @@ export default function ProfileForm({ userId, email, initial }: { userId: string
 
         <div className={card}>
           <h2 className="font-title-lg text-title-lg text-on-surface font-bold">Target Intake Safeguards</h2>
+          <p className="font-body-md text-on-surface-variant">Leave empty to calculate them from age, gender and conditions. Fill in only the numbers your doctor gave you.</p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {([['max_sugar_g', 'Sugar screening limit (g)'], ['max_carbs_g', 'Max net carbs (g)'], ['max_sodium_mg', 'Max sodium (mg)']] as const).map(([k, label]) => (
               <label key={k} className="flex flex-col gap-1.5"><span className="font-label-md text-label-md text-on-surface font-semibold">{label}</span>
-                <input className={field} type="number" min={0} value={f[k]} onChange={set(k)} /></label>
+                <input className={field} type="number" min={0} placeholder="Automatic" value={f[k]} onChange={set(k)} /></label>
             ))}
           </div>
         </div>
